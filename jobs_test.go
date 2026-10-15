@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"fmt"
 	"image"
 	"image/jpeg"
 	"mime/multipart"
@@ -323,5 +324,34 @@ func TestRejectPDFWithOtherFiles(t *testing.T) {
 		if err != nil || len(view.Uploads) != 0 {
 			t.Fatal("rejected receipt visible", view, err)
 		}
+	}
+}
+
+func TestPDFWithLeadingBytesBypassesConversion(t *testing.T) {
+	for _, prefix := range []string{"\xef\xbb\xbf", "\r\n ", strings.Repeat("x", 1019)} {
+		t.Run(fmt.Sprintf("prefix-%d", len(prefix)), func(t *testing.T) {
+			app := queueTestApp(t)
+			t.Setenv("PATH", t.TempDir())
+			original := []byte(prefix + "%PDF-1.4\nreceipt")
+			w := queueFilesRequest(t, app, [][]byte{original}, []string{"receipt.pdf"}, "1")
+			if w.Code != http.StatusOK {
+				t.Fatalf("upload: %d %s", w.Code, w.Body.String())
+			}
+			id, _ := jobState(t, app)
+			if worked, err := processNextJob(app.settings); !worked || err != nil {
+				t.Fatal(worked, err)
+			}
+			if _, state := jobState(t, app); state != "completed" {
+				t.Fatal(state)
+			}
+			stored, err := os.ReadFile(filepath.Join(app.settings.UploadDir, id+".pdf"))
+			if err != nil || !bytes.Equal(stored, original) {
+				t.Fatal("stored PDF differs from upload", err)
+			}
+			w = queueFilesRequest(t, app, [][]byte{original, []byte("image")}, []string{"receipt.pdf", "photo.jpg"}, "1")
+			if w.Code != http.StatusBadRequest || !strings.Contains(w.Body.String(), "one PDF on its own") {
+				t.Fatalf("mixed upload: %d %s", w.Code, w.Body.String())
+			}
+		})
 	}
 }

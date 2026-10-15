@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"database/sql"
 	"errors"
@@ -153,22 +154,21 @@ func (a *App) handleUpload(r *http.Request) error {
 	return nil
 }
 
-// Detect PDFs by content because queued filenames have no extension.
+// Detect PDFs by content because queued filenames have no extension. Some
+// producers put a BOM or other leading bytes before the PDF header; recognize
+// headers in the first 1024 bytes without changing the uploaded contents.
 func isPDFFile(path string) (bool, error) {
 	f, err := os.Open(path)
 	if err != nil {
 		return false, err
 	}
 	defer f.Close()
-	var header [5]byte
-	_, err = io.ReadFull(f, header[:])
-	if errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF) {
-		return false, nil
-	}
-	if err != nil {
+	var header [1024]byte
+	n, err := io.ReadFull(f, header[:])
+	if err != nil && !errors.Is(err, io.EOF) && !errors.Is(err, io.ErrUnexpectedEOF) {
 		return false, err
 	}
-	return string(header[:]) == "%PDF-", nil
+	return bytes.Contains(header[:n], []byte("%PDF-")), nil
 }
 
 func copyReceiptPDF(source, destination string) error {
