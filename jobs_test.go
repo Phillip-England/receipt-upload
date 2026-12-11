@@ -26,6 +26,70 @@ func queueTestApp(t *testing.T) *App {
 	}
 	return app
 }
+
+func TestParseReceiptTotal(t *testing.T) {
+	for input, want := range map[string]string{"0": "0.00", "19.08": "19.08", "42.5": "42.50", "999999999.99": "999999999.99"} {
+		got, err := parseReceiptTotal(input)
+		if err != nil || got != want {
+			t.Errorf("%q: got %q, %v; want %q", input, got, err, want)
+		}
+	}
+	for _, input := range []string{"", "abc", "12abc", "-1", "1e3", "1.234", ".5", "2.", "1000000000", "1,000", "$12.00"} {
+		if _, err := parseReceiptTotal(input); err == nil {
+			t.Errorf("accepted invalid total %q", input)
+		}
+	}
+}
+
+func TestUploadRejectsInvalidMetadata(t *testing.T) {
+	for _, tc := range []struct {
+		name, key, value string
+	}{
+		{"text total", "total", "coffee"},
+		{"fractional cents", "total", "19.999"},
+		{"unknown location", "store_ids", "999"},
+		{"long vendor", "purchase_location", strings.Repeat("x", 201)},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			app := queueTestApp(t)
+			var body bytes.Buffer
+			writer := multipart.NewWriter(&body)
+			fields := map[string]string{"cardholder_id": "1", "total": "19.08", "purchase_location": "Vendor", "store_ids": "1"}
+			fields[tc.key] = tc.value
+			for key, value := range fields {
+				if err := writer.WriteField(key, value); err != nil {
+					t.Fatal(err)
+				}
+			}
+			file, err := writer.CreateFormFile("files", "receipt.jpg")
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, err := file.Write([]byte("image")); err != nil {
+				t.Fatal(err)
+			}
+			if err := writer.Close(); err != nil {
+				t.Fatal(err)
+			}
+			r := httptest.NewRequest("POST", "/upload/secret", &body)
+			r.Header.Set("Content-Type", writer.FormDataContentType())
+			w := httptest.NewRecorder()
+			app.upload(w, r)
+			if w.Code != http.StatusBadRequest {
+				t.Fatalf("status = %d", w.Code)
+			}
+			db, err := openDB(app.settings.dbPath())
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer db.Close()
+			var count int
+			if err := db.QueryRow("SELECT COUNT(*) FROM uploads").Scan(&count); err != nil || count != 0 {
+				t.Fatalf("uploads = %d, %v", count, err)
+			}
+		})
+	}
+}
 func queueRequest(t *testing.T, app *App, data []byte, cardholder string) *httptest.ResponseRecorder {
 	t.Helper()
 	return queueFilesRequest(t, app, [][]byte{data}, []string{"original.jpg"}, cardholder)

@@ -16,6 +16,7 @@ import (
 	"strings"
 	"syscall"
 	"time"
+	"unicode/utf8"
 
 	"github.com/google/uuid"
 )
@@ -106,14 +107,27 @@ func (a *App) handleUpload(r *http.Request) error {
 	if err != nil {
 		return errors.New("Please select a valid cardholder.")
 	}
-	total, vendor := strings.TrimSpace(requiredText(text, "total")), strings.TrimSpace(requiredText(text, "purchase_location"))
-	if total == "" || vendor == "" {
-		return errors.New("Total and place of purchase are required.")
+	total, err := parseReceiptTotal(requiredText(text, "total"))
+	if err != nil {
+		return err
+	}
+	vendor := requiredText(text, "purchase_location")
+	description := firstText(text, "description")
+	notes := firstText(text, "notes")
+	if vendor == "" || utf8.RuneCountInString(vendor) > 200 {
+		return errors.New("Place of purchase must be between 1 and 200 characters.")
+	}
+	if utf8.RuneCountInString(description) > 500 || utf8.RuneCountInString(notes) > 2000 {
+		return errors.New("Description or notes are too long.")
 	}
 	var stores []int64
 	seenStores := map[int64]bool{}
 	for _, raw := range text["store_ids"] {
-		if id, err := strconv.ParseInt(raw, 10, 64); err == nil && !seenStores[id] {
+		id, err := strconv.ParseInt(raw, 10, 64)
+		if err != nil || id <= 0 {
+			return errors.New("Please select valid locations.")
+		}
+		if !seenStores[id] {
 			stores = append(stores, id)
 			seenStores[id] = true
 		}
@@ -139,7 +153,7 @@ func (a *App) handleUpload(r *http.Request) error {
 		return err
 	}
 	defer tx.Rollback()
-	uploadID, err := insertReceipt(tx, cardholder, total, vendor, firstText(text, "description"), firstText(text, "notes"), stores, filenames, filepath.Join(a.settings.UploadDir, id+".pdf"), 0)
+	uploadID, err := insertReceipt(tx, cardholder, total, vendor, description, notes, stores, filenames, filepath.Join(a.settings.UploadDir, id+".pdf"), 0)
 	if err != nil {
 		return err
 	}
@@ -152,6 +166,29 @@ func (a *App) handleUpload(r *http.Request) error {
 	}
 	published = true
 	return nil
+}
+
+func parseReceiptTotal(raw string) (string, error) {
+	const invalid = "Total must be a nonnegative amount with at most two decimal places."
+	if raw == "" || strings.Count(raw, ".") > 1 {
+		return "", errors.New(invalid)
+	}
+	whole, fraction, hasDecimal := strings.Cut(raw, ".")
+	if len(whole) == 0 || len(whole) > 9 || (hasDecimal && (len(fraction) == 0 || len(fraction) > 2)) {
+		return "", errors.New(invalid)
+	}
+	for _, digit := range whole + fraction {
+		if digit < '0' || digit > '9' {
+			return "", errors.New(invalid)
+		}
+	}
+	amount, _ := strconv.ParseUint(whole, 10, 64)
+	if len(fraction) == 0 {
+		fraction = "00"
+	} else if len(fraction) == 1 {
+		fraction += "0"
+	}
+	return fmt.Sprintf("%d.%s", amount, fraction), nil
 }
 
 // Detect PDFs by content because queued filenames have no extension. Some

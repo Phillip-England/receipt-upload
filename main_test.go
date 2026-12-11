@@ -5,9 +5,25 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 )
+
+func TestLoadSettingsFromEnvironment(t *testing.T) {
+	values := map[string]string{
+		"ADMIN_USERNAME": "admin", "ADMIN_PASSWORD": "strong-password",
+		"SECRET_KEY": "strong-secret-key", "UPLOAD_TOKEN": "valid-upload-token",
+		"APP_BASE_URL": "https://receipts.example.com", "MAX_UPLOAD_MB": "25",
+	}
+	for key, value := range values {
+		t.Setenv(key, value)
+	}
+	settings, err := loadSettings(filepath.Join(t.TempDir(), "missing.env"))
+	if err != nil || settings.MaxUploadBytes != 25*1024*1024 || settings.AppBaseURL != values["APP_BASE_URL"] {
+		t.Fatalf("environment settings: %+v, %v", settings, err)
+	}
+}
 
 func TestReceiptFilename(t *testing.T) {
 	u := UploadRow{CreatedAt: "2026-09-26T15:00:00Z", PurchaseLocation: "Sam's", Total: "19.08", Description: "Milk"}

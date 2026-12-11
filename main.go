@@ -191,6 +191,9 @@ func run(args []string) error {
 	case "serve":
 		host := "0.0.0.0"
 		port := "8725"
+		if value := os.Getenv("APP_PORT"); value != "" {
+			port = value
+		}
 		rest, cfg := consumeConfig(args[1:], config)
 		config = cfg
 		for i := 0; i < len(rest); i++ {
@@ -957,9 +960,10 @@ func insertReceipt(tx *sql.Tx, cardholderID int64, total, purchaseLocation, desc
 	storePairs := []NamedRow{}
 	for _, storeID := range storeIDs {
 		var name string
-		if err := tx.QueryRow("SELECT name FROM stores WHERE id = ?", storeID).Scan(&name); err == nil {
-			storePairs = append(storePairs, NamedRow{ID: storeID, Name: name})
+		if err := tx.QueryRow("SELECT name FROM stores WHERE id = ?", storeID).Scan(&name); err != nil {
+			return 0, errors.New("Please select valid locations.")
 		}
+		storePairs = append(storePairs, NamedRow{ID: storeID, Name: name})
 	}
 	storeNames := []string{}
 	for _, store := range storePairs {
@@ -1251,7 +1255,7 @@ func renderUpload(token string, view UploadOptions, errMsg, success string) stri
 		}
 		stores = b.String()
 	}
-	return layout("Upload Receipt", fmt.Sprintf(`<main class="upload-shell"><section class="upload-panel"><h1>Upload Receipt</h1>%s%s<form method="post" action="/upload/%s" enctype="multipart/form-data" class="stack" data-loading-form><label>Cardholder<select name="cardholder_id" required><option value="">Select a name</option>%s</select></label><label>Total <input name="total" inputmode="decimal" placeholder="42.50" required></label><label>Place of Purchase <input name="purchase_location" placeholder="Vendor or location" required></label><label>Description <input name="description" placeholder="Business purpose or expense label"></label><fieldset><legend>Locations</legend><div class="check-list">%s</div></fieldset><label>Notes <textarea name="notes" rows="4"></textarea></label><label>Receipt Files<input name="files" type="file" multiple accept="image/*,application/pdf,.pdf" required data-append-files data-file-list="receipt-file-list"></label><div class="file-selection" aria-live="polite"><div class="file-selection-header"><span id="receipt-file-count">No files selected</span><button class="secondary" type="button" data-clear-files>Clear</button></div><ul id="receipt-file-list" class="selected-files"></ul></div><button type="submit" data-loading-text="Uploading...">Upload</button><div class="loading-status" role="status" aria-live="polite"><span class="spinner" aria-hidden="true"></span><span>Uploading receipt.</span></div></form></section></main>`, message("success", success), message("alert", errMsg), esc(token), cardholders.String(), stores))
+	return layout("Upload Receipt", fmt.Sprintf(`<main class="upload-shell"><section class="upload-panel"><h1>Upload Receipt</h1>%s%s<form method="post" action="/upload/%s" enctype="multipart/form-data" class="stack" data-loading-form><label>Cardholder<select name="cardholder_id" required><option value="">Select a name</option>%s</select></label><label>Total <input name="total" type="number" inputmode="decimal" min="0" max="999999999.99" step="0.01" placeholder="42.50" required></label><label>Place of Purchase <input name="purchase_location" maxlength="200" placeholder="Vendor or location" required></label><label>Description <input name="description" maxlength="500" placeholder="Business purpose or expense label"></label><fieldset><legend>Locations</legend><div class="check-list">%s</div></fieldset><label>Notes <textarea name="notes" rows="4" maxlength="2000"></textarea></label><label>Receipt Files<input name="files" type="file" multiple accept="image/*,application/pdf,.pdf" required data-append-files data-file-list="receipt-file-list"></label><div class="file-selection" aria-live="polite"><div class="file-selection-header"><span id="receipt-file-count">No files selected</span><button class="secondary" type="button" data-clear-files>Clear</button></div><ul id="receipt-file-list" class="selected-files"></ul></div><button type="submit" data-loading-text="Uploading...">Upload</button><div class="loading-status" role="status" aria-live="polite"><span class="spinner" aria-hidden="true"></span><span>Uploading receipt.</span></div></form></section></main>`, message("success", success), message("alert", errMsg), esc(token), cardholders.String(), stores))
 }
 
 func layout(title, body string) string {
@@ -1431,8 +1435,16 @@ func humanBytes(size uint64) string {
 
 func loadSettings(path string) (Settings, error) {
 	values, err := loadConfigFile(path)
-	if err != nil {
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
 		return Settings{}, err
+	}
+	if values == nil {
+		values = map[string]string{}
+	}
+	for _, key := range configKeys {
+		if value, ok := os.LookupEnv(key); ok {
+			values[key] = value
+		}
 	}
 	if err := validateConfigValues(values); err != nil {
 		return Settings{}, err
@@ -1453,7 +1465,7 @@ func loadSettings(path string) (Settings, error) {
 func loadConfigFile(path string) (map[string]string, error) {
 	data, err := os.ReadFile(path)
 	if err != nil {
-		return nil, fmt.Errorf("configuration error: could not read %s", path)
+		return nil, fmt.Errorf("configuration error: could not read %s: %w", path, err)
 	}
 	return parseEnvFile(string(data))
 }

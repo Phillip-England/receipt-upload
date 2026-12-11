@@ -1,5 +1,14 @@
 {
+  "port": { "variable": "APP_PORT" },
+  "domains": [],
+  "rate_limit": { "events": 100, "window": "1m", "zone": "dynamic" },
   "variables": [
+    {
+      "name": "APP_PORT",
+      "description": "Port on which the web server listens on 0.0.0.0.",
+      "example": "8725",
+      "required": false
+    },
     {
       "name": "ADMIN_USERNAME",
       "description": "Username for the single administrator account used to log in to the admin portal.",
