@@ -10,6 +10,81 @@ import (
 	"testing"
 )
 
+func TestRootIsNotFoundAndLoginHasNoHomepageLink(t *testing.T) {
+	app := &App{}
+	for _, path := range []string{"/", "/missing"} {
+		w := httptest.NewRecorder()
+		app.root(w, httptest.NewRequest(http.MethodGet, path, nil))
+		if w.Code != http.StatusNotFound {
+			t.Fatalf("%s returned %d, want 404", path, w.Code)
+		}
+	}
+	login := renderLogin(Settings{}, "")
+	if strings.Contains(login, `href="/"`) || strings.Contains(login, "Back to documentation") {
+		t.Fatal("login links to removed homepage")
+	}
+	if !strings.Contains(login, `action="/admin/login"`) {
+		t.Fatal("login form is missing")
+	}
+}
+
+func TestAdminSectionsRenderSeparately(t *testing.T) {
+	view := AdminView{
+		Cardholders: []NamedRow{{ID: 1, Name: "Person"}},
+		Stores:      []NamedRow{{ID: 2, Name: "Downtown"}},
+		Categories:  []NamedRow{{ID: 3, Name: "Meals"}},
+		Uploads: []UploadRow{
+			{ID: 4, CardholderName: "Person", Total: "10.00"},
+			{ID: 5, CardholderName: "Person", Total: "20.00", DeletedAt: sql.NullString{String: "2026-12-11", Valid: true}},
+		},
+	}
+	for _, tc := range []struct {
+		path, want, absent string
+	}{
+		{"/admin/cardholders", `action="/admin/cardholders/1/delete"`, `action="/admin/stores/2/delete"`},
+		{"/admin/stores", `action="/admin/stores/2/delete"`, `action="/admin/categories/3/delete"`},
+		{"/admin/categories", `action="/admin/categories/3/delete"`, `action="/admin/cardholders/1/delete"`},
+		{"/admin", `action="/admin/uploads/4/delete"`, `action="/admin/uploads/5/restore"`},
+		{"/admin/graveyard", `action="/admin/uploads/5/restore"`, `action="/admin/uploads/4/delete"`},
+	} {
+		page := renderAdmin(Settings{}, "token", "https://example.com", view, tc.path, "")
+		if !strings.Contains(page, tc.want) || strings.Contains(page, tc.absent) || !strings.Contains(page, `href="`+tc.path+`" aria-current="page"`) {
+			t.Fatalf("incorrect %s page", tc.path)
+		}
+	}
+}
+
+func TestAdminSectionRoutes(t *testing.T) {
+	t.Chdir(t.TempDir())
+	if err := initDB(defaultDBPath); err != nil {
+		t.Fatal(err)
+	}
+	app := &App{settings: Settings{SecretKey: "test"}}
+	for _, tc := range []struct {
+		path    string
+		handler http.HandlerFunc
+	}{
+		{"/admin", app.adminDashboard},
+		{"/admin/cardholders", app.addCardholder},
+		{"/admin/stores", app.addStore},
+		{"/admin/categories", app.categoryAction},
+		{"/admin/graveyard", app.adminDashboard},
+	} {
+		r := httptest.NewRequest(http.MethodGet, tc.path, nil)
+		w := httptest.NewRecorder()
+		tc.handler(w, r)
+		if w.Code != http.StatusSeeOther || w.Header().Get("Location") != "/admin/login" {
+			t.Fatalf("%s was accessible without login", tc.path)
+		}
+		r.AddCookie(&http.Cookie{Name: sessionCookie, Value: signSession("test")})
+		w = httptest.NewRecorder()
+		tc.handler(w, r)
+		if w.Code != http.StatusOK || !strings.Contains(w.Body.String(), `href="`+tc.path+`" aria-current="page"`) {
+			t.Fatalf("%s did not render its section: %d", tc.path, w.Code)
+		}
+	}
+}
+
 func TestLoadSettingsFromEnvironment(t *testing.T) {
 	values := map[string]string{
 		"ADMIN_USERNAME": "admin", "ADMIN_PASSWORD": "strong-password",
@@ -146,7 +221,7 @@ func TestReceiptLifecycle(t *testing.T) {
 	if strings.Contains(renderReceiptRows(view, false), "/1/download") || !strings.Contains(renderReceiptRows(view, true), "/1/restore") {
 		t.Fatal("incorrect graveyard visibility")
 	}
-	page := renderAdmin(app.settings, "token", "", view, "")
+	page := renderAdmin(app.settings, "token", "", view, "/admin", "")
 	if strings.Contains(page, "%!") || strings.Contains(page, ">Archive<") {
 		t.Fatal("invalid admin rendering")
 	}

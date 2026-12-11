@@ -57,7 +57,7 @@ receipt-upload serve
 receipt-upload worker
 ```
 
-The developer documentation is served at `http://localhost:8725/`. The admin-only login portal is at `http://localhost:8725/admin/login`. To select another bind address or port:
+The admin login is at `http://localhost:8725/admin/login`. The root URL returns 404. To select another bind address or port:
 
 ```bash
 receipt-upload serve --config ./runtime/app.env --host 0.0.0.0 --port 8725
@@ -238,6 +238,8 @@ make worker  # second terminal
 make check
 make clean
 ```
+
+`make run` starts a local development server at `http://127.0.0.1:8725/admin/login` with username `admin` and password `secret`. It creates `runtime/dev.env` with a generated session key and upload token on first use. `make worker` uses the same development config.
 
 
 ### Receipt export names and graveyard

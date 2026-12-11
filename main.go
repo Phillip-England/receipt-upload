@@ -363,6 +363,7 @@ func serve(configPath, host, port string) error {
 	mux.HandleFunc("/admin/login", app.login)
 	mux.HandleFunc("/admin/logout", app.logout)
 	mux.HandleFunc("/admin", app.adminDashboard)
+	mux.HandleFunc("/admin/graveyard", app.adminDashboard)
 	mux.HandleFunc("/admin/upload-link", app.updateUploadLink)
 	mux.HandleFunc("/admin/cardholders", app.addCardholder)
 	mux.HandleFunc("/admin/cardholders/", app.cardholderAction)
@@ -401,15 +402,7 @@ func uploadURL(base, token string) string {
 }
 
 func (a *App) root(w http.ResponseWriter, r *http.Request) {
-	if r.URL.Path != "/" {
-		http.NotFound(w, r)
-		return
-	}
-	if r.Method != http.MethodGet && r.Method != http.MethodHead {
-		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
-		return
-	}
-	writeHTML(w, renderDocs())
+	http.NotFound(w, r)
 }
 
 func styles(w http.ResponseWriter, r *http.Request) {
@@ -481,8 +474,16 @@ func (a *App) logout(w http.ResponseWriter, r *http.Request) {
 }
 
 func (a *App) adminDashboard(w http.ResponseWriter, r *http.Request) {
-	if r.URL.Path != "/admin" {
+	if r.URL.Path != "/admin" && r.URL.Path != "/admin/graveyard" {
 		http.NotFound(w, r)
+		return
+	}
+	a.adminPage(w, r, r.URL.Path, "")
+}
+
+func (a *App) adminPage(w http.ResponseWriter, r *http.Request, page, message string) {
+	if r.Method != http.MethodGet && r.Method != http.MethodHead {
+		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
 		return
 	}
 	if !a.isAdmin(r) {
@@ -494,7 +495,7 @@ func (a *App) adminDashboard(w http.ResponseWriter, r *http.Request) {
 		serverError(w, err)
 		return
 	}
-	writeHTML(w, renderAdmin(a.settings, a.uploadTok, a.appBaseURL, view, ""))
+	writeHTML(w, renderAdmin(a.settings, a.uploadTok, a.appBaseURL, view, page, message))
 }
 
 func (a *App) updateUploadLink(w http.ResponseWriter, r *http.Request) {
@@ -509,11 +510,11 @@ func (a *App) updateUploadLink(w http.ResponseWriter, r *http.Request) {
 	secretCode := strings.TrimSpace(r.FormValue("secret_code"))
 	appBaseURL := strings.TrimRight(strings.TrimSpace(r.FormValue("app_base_url")), "/")
 	if err := validateUploadToken(secretCode); err != nil {
-		a.renderAdminError(w, err.Error())
+		a.renderAdminError(w, "/admin", err.Error())
 		return
 	}
 	if err := validateAppBaseURL(appBaseURL); err != nil {
-		a.renderAdminError(w, err.Error())
+		a.renderAdminError(w, "/admin", err.Error())
 		return
 	}
 	if err := saveUploadLink(a.settings, secretCode, appBaseURL); err != nil {
@@ -525,17 +526,21 @@ func (a *App) updateUploadLink(w http.ResponseWriter, r *http.Request) {
 	http.Redirect(w, r, "/admin", http.StatusSeeOther)
 }
 
-func (a *App) renderAdminError(w http.ResponseWriter, message string) {
+func (a *App) renderAdminError(w http.ResponseWriter, page, message string) {
 	view, err := loadAdminView(a.settings)
 	if err != nil {
 		serverError(w, err)
 		return
 	}
 	w.WriteHeader(http.StatusBadRequest)
-	writeHTML(w, renderAdmin(a.settings, a.uploadTok, a.appBaseURL, view, message))
+	writeHTML(w, renderAdmin(a.settings, a.uploadTok, a.appBaseURL, view, page, message))
 }
 
 func (a *App) addCardholder(w http.ResponseWriter, r *http.Request) {
+	if r.Method == http.MethodGet || r.Method == http.MethodHead {
+		a.adminPage(w, r, "/admin/cardholders", "")
+		return
+	}
 	if r.Method != http.MethodPost || !a.isAdmin(r) {
 		http.Redirect(w, r, "/admin/login", http.StatusSeeOther)
 		return
@@ -545,7 +550,7 @@ func (a *App) addCardholder(w http.ResponseWriter, r *http.Request) {
 	if name != "" {
 		_ = execSQL(a.settings.dbPath(), "INSERT OR IGNORE INTO cardholders (name) VALUES (?)", name)
 	}
-	http.Redirect(w, r, "/admin", http.StatusSeeOther)
+	http.Redirect(w, r, "/admin/cardholders", http.StatusSeeOther)
 }
 
 func (a *App) cardholderAction(w http.ResponseWriter, r *http.Request) {
@@ -557,10 +562,14 @@ func (a *App) cardholderAction(w http.ResponseWriter, r *http.Request) {
 	if ok {
 		_ = execSQL(a.settings.dbPath(), "DELETE FROM cardholders WHERE id = ?", id)
 	}
-	http.Redirect(w, r, "/admin", http.StatusSeeOther)
+	http.Redirect(w, r, "/admin/cardholders", http.StatusSeeOther)
 }
 
 func (a *App) addStore(w http.ResponseWriter, r *http.Request) {
+	if r.Method == http.MethodGet || r.Method == http.MethodHead {
+		a.adminPage(w, r, "/admin/stores", "")
+		return
+	}
 	if r.Method != http.MethodPost || !a.isAdmin(r) {
 		http.Redirect(w, r, "/admin/login", http.StatusSeeOther)
 		return
@@ -570,7 +579,7 @@ func (a *App) addStore(w http.ResponseWriter, r *http.Request) {
 	if name != "" {
 		_ = execSQL(a.settings.dbPath(), "INSERT OR IGNORE INTO stores (name) VALUES (?)", name)
 	}
-	http.Redirect(w, r, "/admin", http.StatusSeeOther)
+	http.Redirect(w, r, "/admin/stores", http.StatusSeeOther)
 }
 
 func (a *App) storeAction(w http.ResponseWriter, r *http.Request) {
@@ -582,7 +591,7 @@ func (a *App) storeAction(w http.ResponseWriter, r *http.Request) {
 	if ok {
 		_ = execSQL(a.settings.dbPath(), "DELETE FROM stores WHERE id = ?", id)
 	}
-	http.Redirect(w, r, "/admin", http.StatusSeeOther)
+	http.Redirect(w, r, "/admin/stores", http.StatusSeeOther)
 }
 
 func (a *App) uploadAction(w http.ResponseWriter, r *http.Request) {
@@ -616,7 +625,7 @@ func (a *App) uploadAction(w http.ResponseWriter, r *http.Request) {
 			}
 			target := "/admin"
 			if action != "delete" {
-				target += "#graveyard"
+				target = "/admin/graveyard"
 			}
 			http.Redirect(w, r, target, http.StatusSeeOther)
 			return
@@ -770,6 +779,10 @@ func (a *App) deleteUpload(id int64) error {
 }
 
 func (a *App) categoryAction(w http.ResponseWriter, r *http.Request) {
+	if r.URL.Path == "/admin/categories" && (r.Method == http.MethodGet || r.Method == http.MethodHead) {
+		a.adminPage(w, r, "/admin/categories", "")
+		return
+	}
 	if !a.isAdmin(r) {
 		http.Redirect(w, r, "/admin/login", http.StatusSeeOther)
 		return
@@ -782,7 +795,7 @@ func (a *App) categoryAction(w http.ResponseWriter, r *http.Request) {
 	if r.URL.Path == "/admin/categories" {
 		name := strings.TrimSpace(r.FormValue("name"))
 		if name == "" {
-			a.renderAdminError(w, "Enter an expense category name.")
+			a.renderAdminError(w, "/admin/categories", "Enter an expense category name.")
 			return
 		}
 		err = execSQL(a.settings.dbPath(), "INSERT OR IGNORE INTO expense_categories (name) VALUES (?)", name)
@@ -796,7 +809,7 @@ func (a *App) categoryAction(w http.ResponseWriter, r *http.Request) {
 		serverError(w, err)
 		return
 	}
-	http.Redirect(w, r, "/admin#categories", http.StatusSeeOther)
+	http.Redirect(w, r, "/admin/categories", http.StatusSeeOther)
 }
 
 func (a *App) upload(w http.ResponseWriter, r *http.Request) {
@@ -1157,60 +1170,65 @@ func uploadRows(db *sql.DB) ([]UploadRow, error) {
 }
 
 func renderLogin(settings Settings, errMsg string) string {
-	return layout("Admin login", fmt.Sprintf(`<main class="auth-shell"><section class="auth-panel"><a class="brand auth-brand" href="/"><img src="/static/logo.png" alt=""><span>receipt-upload</span></a><div class="auth-heading"><p class="eyebrow">Administrator portal</p><h1>Sign in to manage receipts</h1><p>Cardholders do not need an account. This portal is only for the application administrator.</p></div>%s%s<form method="post" action="/admin/login" class="stack"><label>Username <input name="username" autocomplete="username" required autofocus></label><label>Password <input name="password" type="password" autocomplete="current-password" required></label><button type="submit">Admin sign in</button></form><a class="back-link" href="/">← Back to documentation</a></section></main>`, defaultWarning(settings), message("alert", errMsg)))
+	return layout("Sign in | Receipt Portal", fmt.Sprintf(`<main class="auth-shell"><section class="auth-panel"><div class="auth-brand"><span class="brand-script">Receipt Portal</span><span class="brand-subtitle">Upload &amp; Manage</span></div><div class="auth-heading"><p class="eyebrow">Welcome back</p><h1>Sign in</h1></div>%s%s<form method="post" action="/admin/login" class="stack"><label>Username<input name="username" autocomplete="username" required autofocus></label><label>Password<input name="password" type="password" autocomplete="current-password" required></label><button type="submit">Sign in</button></form></section></main>`, defaultWarning(settings), message("alert", errMsg)))
 }
 
-func renderDocs() string {
-	body := `<header class="docs-nav"><a class="brand" href="/"><img src="/static/logo.png" alt=""><span>receipt-upload</span></a><nav aria-label="Primary"><a href="#quick-start">Quick start</a><a href="#workflow">Workflow</a><a class="repo-link" href="https://github.com/phillip-england/receipt-upload">GitHub</a></nav></header>
-<main class="docs-shell"><section class="docs-hero"><div><p class="eyebrow">Self-hosted receipt collection</p><h1>Receipt uploads without user accounts or heavyweight infrastructure.</h1><p class="hero-copy">A small Go application for collecting phone-camera receipts through a private link, combining images into compact PDFs, and giving one administrator a clean review queue.</p><div class="hero-actions"><a class="button" href="#quick-start">Get started</a></div></div><div class="hero-mark"><img src="/static/logo.png" alt="Receipt with an upload arrow"><span>Single binary · SQLite · Local storage</span></div></section>
-<section class="docs-section" id="quick-start"><div class="section-intro"><p class="eyebrow">Quick start</p><h2>Run it locally in a few commands</h2><p>Build the binary, initialize its config and data directory, replace the default password, then start the server.</p></div><div class="code-panel"><div class="code-title"><span>Terminal</span><span>bash</span></div><pre><code>make install
-receipt-upload init
-# Edit ADMIN_PASSWORD in ./config/.env
-receipt-upload config check
-receipt-upload serve
-# In a second terminal:
-receipt-upload worker</code></pre></div><div class="callout"><strong>Default address</strong><span>Documentation is available at <code>http://localhost:8725/</code>. Administration lives at <code>/admin/login</code>.</span></div></section>
-<section class="docs-section" id="workflow"><div class="section-intro"><p class="eyebrow">How it works</p><h2>One administrator, simple links for everyone else</h2></div><div class="step-grid"><article><span class="step-number">01</span><h3>Configure</h3><p>The admin creates cardholders and stores, then chooses the public hostname and secret upload code.</p></article><article><span class="step-number">02</span><h3>Share</h3><p>Send the generated private upload URL to cardholders. They do not create accounts or sign in.</p></article><article><span class="step-number">03</span><h3>Collect</h3><p>Cardholders select their name, add expense details, and attach one or more receipt photos.</p></article><article><span class="step-number">04</span><h3>Review</h3><p>Uploads are saved immediately. A separate worker resizes images and builds PDFs; administration shows queued, processing, and failed jobs.</p></article></div></section>
-<section class="docs-section"><div class="section-intro"><p class="eyebrow">Configuration</p><h2>Environment-style config file</h2><p>The application reads the file passed with <code>--config</code> (default: <code>./config/.env</code>). Runtime environment variables are not merged in.</p></div><div class="config-list"><div><code>ADMIN_USERNAME</code><span>Administrator login name</span></div><div><code>ADMIN_PASSWORD</code><span>Administrator password</span></div><div><code>SECRET_KEY</code><span>Signs admin session cookies</span></div><div><code>UPLOAD_TOKEN</code><span>Initial private upload-link token</span></div><div><code>APP_BASE_URL</code><span>Public origin used when building links</span></div><div><code>MAX_UPLOAD_MB</code><span>Maximum size of one submission</span></div></div></section>
-<section class="docs-section"><div class="section-intro"><p class="eyebrow">Deployment</p><h2>Docker or a standalone binary</h2></div><div class="deploy-grid"><div><h3>Standalone</h3><pre><code>receipt-upload serve \
-  --config ./runtime/app.env \
-  --host 0.0.0.0 \
-  --port 8725</code></pre></div><div><h3>Docker</h3><pre><code>docker build -t receipt-upload .
-docker run --rm -p 8725:8725 \
-  -v "$PWD/config/.env:/app/config/.env:ro" \
-  -v receipt-upload-data:/app/data \
-  receipt-upload</code></pre></div></div><p class="docs-note">Persist <code>./data</code>. It contains <code>main.sqlite</code>, queued original images, and generated receipt PDFs. The default Docker command runs both the web server and worker.</p></section>
-<section class="docs-section"><div class="section-intro"><p class="eyebrow">Operational notes</p><h2>Designed to stay small</h2></div><div class="feature-grid"><article><h3>Image processing included</h3><p>Phone photos are resized to a maximum 1600px dimension and JPEG-compressed before PDF generation. FFmpeg handles image decoding and resizing; install it when running outside Docker.</p></article><article><h3>Local, portable data</h3><p>Metadata lives in one SQLite database at <code>./data/main.sqlite</code> and receipt PDFs live beside it under <code>./data/receipts</code>.</p></article><article><h3>Protected administration</h3><p>Three failed login attempts ban an IP for 24 hours. The CLI can list and remove ban records.</p></article></div></section></main>`
-	return layout("receipt-upload — Developer documentation", body)
+func renderAdmin(settings Settings, uploadToken, appBaseURL string, view AdminView, page, errorMessage string) string {
+	type navItem struct{ path, label string }
+	pages := []navItem{
+		{"/admin/cardholders", "Cardholders"},
+		{"/admin/stores", "Locations"},
+		{"/admin/categories", "Expense categories"},
+		{"/admin", "Receipts"},
+		{"/admin/graveyard", "Graveyard"},
+	}
+	var nav strings.Builder
+	for _, item := range pages {
+		current := ""
+		if page == item.path {
+			current = ` aria-current="page"`
+		}
+		fmt.Fprintf(&nav, `<a href="%s"%s>%s</a>`, item.path, current, item.label)
+	}
+
+	var content string
+	title := "Receipts"
+	switch page {
+	case "/admin/cardholders":
+		title = "Cardholders"
+		content = fmt.Sprintf(`<section class="panel admin-list-panel"><h2>Cardholders</h2><form class="inline-form" method="post" action="/admin/cardholders"><input name="name" placeholder="Name" aria-label="Cardholder name" required><button type="submit">Add</button></form><ul class="manage-list">%s</ul></section>`, renderNamedAdminRows(view.Cardholders, "/admin/cardholders", "No cardholders yet."))
+	case "/admin/stores":
+		title = "Locations"
+		content = fmt.Sprintf(`<section class="panel admin-list-panel"><h2>Locations</h2><form class="inline-form" method="post" action="/admin/stores"><input name="name" placeholder="Location" aria-label="Location name" required><button type="submit">Add</button></form><ul class="manage-list">%s</ul></section>`, renderNamedAdminRows(view.Stores, "/admin/stores", "No locations yet."))
+	case "/admin/categories":
+		title = "Expense categories"
+		content = fmt.Sprintf(`<section class="panel admin-list-panel"><h2>Expense categories</h2><form class="inline-form" method="post" action="/admin/categories"><input name="name" placeholder="Category name" aria-label="Expense category name" required><button type="submit">Add</button></form><ul class="manage-list">%s</ul></section>`, renderNamedAdminRows(view.Categories, "/admin/categories", "No expense categories yet."))
+	case "/admin/graveyard":
+		title = "Graveyard"
+		content = fmt.Sprintf(`<section class="panel"><h2>Receipt graveyard</h2><p>Deleted receipts stay here until you restore or permanently delete them.</p><div class="table-wrap"><table><thead><tr><th>Date</th><th>Cardholder</th><th>Total</th><th>Purchased At</th><th>Locations</th><th>Description</th><th>PDF</th><th>Status</th><th>Actions</th></tr></thead><tbody>%s</tbody></table></div></section>`, renderReceiptRows(view, true))
+	default:
+		content = fmt.Sprintf(`<section class="panel"><h2>Secret Upload Link</h2>%s<div class="copy-row"><input readonly value="%s" aria-label="Current secret upload link"><a class="button" href="%s" target="_blank">Open</a></div><form class="secret-code-form" method="post" action="/admin/upload-link"><label>Public hostname / base URL <input name="app_base_url" type="url" value="%s" placeholder="https://receipts.example.com" autocomplete="url" required></label><label>Secret code <input name="secret_code" value="%s" minlength="8" maxlength="128" pattern="[A-Za-z0-9_-]+" autocomplete="off" required></label><button type="submit">Change link</button></form><p class="help-text">The public URL is saved for future links. Changing the secret code immediately disables the old upload link.</p></section><section class="panel" id="jobs"><h2>Conversion jobs</h2><p>Queued, processing, and failed receipts. Status updates every five seconds.</p><div data-jobs>Loading jobs…</div></section><section class="panel"><h2>Receipts</h2><p>Choose an expense category when downloading. No category uses literal “blank” in the filename. <a href="/admin/graveyard">Open receipt graveyard</a></p><div class="table-wrap"><table><thead><tr><th>Date</th><th>Cardholder</th><th>Total</th><th>Purchased At</th><th>Locations</th><th>Description</th><th>PDF</th><th>Status</th><th>Actions</th></tr></thead><tbody>%s</tbody></table></div></section>`, message("alert", errorMessage), esc(uploadURL(appBaseURL, uploadToken)), esc(uploadURL(appBaseURL, uploadToken)), esc(appBaseURL), esc(uploadToken), renderReceiptRows(view, false))
+	}
+	body := fmt.Sprintf(`<header class="topbar"><div class="topbar-brand"><span class="brand-script">Receipt Portal</span><span class="brand-subtitle">Upload &amp; Manage</span></div><div class="topbar-meta"><span class="topbar-label">Administration</span><p>%s used by this app</p></div><form method="post" action="/admin/logout"><button class="secondary" type="submit">Log out</button></form></header><nav class="admin-nav" aria-label="Admin sections">%s</nav><main class="admin-content"><div class="admin-page-heading"><p class="eyebrow">Administration</p><h1>%s</h1></div>%s%s%s</main>`, view.DiskUsage, nav.String(), esc(title), defaultWarning(settings), adminPageMessage(page, errorMessage), content)
+	return layout(title+" | Receipt Portal", body)
 }
 
-func renderAdmin(settings Settings, uploadToken, appBaseURL string, view AdminView, uploadLinkError string) string {
-	cardholders := `<li class="empty">No cardholders yet.</li>`
-	if len(view.Cardholders) > 0 {
-		var b strings.Builder
-		for _, r := range view.Cardholders {
-			fmt.Fprintf(&b, `<li><span>%s</span><form method="post" action="/admin/cardholders/%d/delete"><button class="danger secondary" type="submit">Remove</button></form></li>`, esc(r.Name), r.ID)
-		}
-		cardholders = b.String()
+func adminPageMessage(page, value string) string {
+	if page == "/admin" {
+		return ""
 	}
-	stores := `<li class="empty">No stores yet.</li>`
-	if len(view.Stores) > 0 {
-		var b strings.Builder
-		for _, r := range view.Stores {
-			fmt.Fprintf(&b, `<li><span>%s</span><form method="post" action="/admin/stores/%d/delete"><button class="danger secondary" type="submit">Remove</button></form></li>`, esc(r.Name), r.ID)
-		}
-		stores = b.String()
+	return message("alert", value)
+}
+
+func renderNamedAdminRows(rows []NamedRow, action, emptyText string) string {
+	if len(rows) == 0 {
+		return `<li class="empty">` + esc(emptyText) + `</li>`
 	}
-	var categories strings.Builder
-	for _, c := range view.Categories {
-		fmt.Fprintf(&categories, `<li><span>%s</span><form method="post" action="/admin/categories/%d/delete"><button class="danger secondary" type="submit">Remove</button></form></li>`, esc(c.Name), c.ID)
+	var b strings.Builder
+	for _, row := range rows {
+		fmt.Fprintf(&b, `<li><span>%s</span><form method="post" action="%s/%d/delete"><button class="danger secondary" type="submit">Remove</button></form></li>`, esc(row.Name), action, row.ID)
 	}
-	if len(view.Categories) == 0 {
-		categories.WriteString(`<li class="empty">No expense categories yet.</li>`)
-	}
-	uploads := renderReceiptRows(view, false)
-	graveyard := renderReceiptRows(view, true)
-	return layout("Admin", fmt.Sprintf(`<header class="topbar"><div><h1>receipt-upload</h1><p>%s used by this app</p></div><form method="post" action="/admin/logout"><button class="secondary" type="submit">Log out</button></form></header><main class="admin-grid"><section class="wide">%s</section><section class="panel wide"><h2>Secret Upload Link</h2>%s<div class="copy-row"><input readonly value="%s" aria-label="Current secret upload link"><a class="button" href="%s" target="_blank">Open</a></div><form class="secret-code-form" method="post" action="/admin/upload-link"><label>Public hostname / base URL <input name="app_base_url" type="url" value="%s" placeholder="https://receipts.example.com" autocomplete="url" required></label><label>Secret code <input name="secret_code" value="%s" minlength="8" maxlength="128" pattern="[A-Za-z0-9_-]+" autocomplete="off" required></label><button type="submit">Change link</button></form><p class="help-text">The public URL is saved for future links. Changing the secret code immediately disables the old upload link.</p></section><section class="panel"><h2>Cardholders</h2><form class="inline-form" method="post" action="/admin/cardholders"><input name="name" placeholder="Name" required><button type="submit">Add</button></form><ul class="manage-list">%s</ul></section><section class="panel"><h2>Locations</h2><form class="inline-form" method="post" action="/admin/stores"><input name="name" placeholder="Location" required><button type="submit">Add</button></form><ul class="manage-list">%s</ul></section><section class="panel" id="categories"><h2>Expense categories</h2><form class="inline-form" method="post" action="/admin/categories"><input name="name" placeholder="Category name" aria-label="Expense category name" required><button type="submit">Add</button></form><ul class="manage-list">%s</ul></section><section class="panel wide" id="jobs"><h2>Conversion jobs</h2><p>Queued, processing, and failed receipts. Status updates every five seconds.</p><div data-jobs>Loading jobs…</div></section><section class="panel wide"><h2>Receipts</h2><p>Choose an expense category when downloading. No category uses literal “blank” in the filename. <a href="#graveyard">Open receipt graveyard</a></p><div class="table-wrap"><table><thead><tr><th>Date</th><th>Cardholder</th><th>Total</th><th>Purchased At</th><th>Locations</th><th>Description</th><th>PDF</th><th>Status</th><th>Actions</th></tr></thead><tbody>%s</tbody></table></div></section><section class="panel wide" id="graveyard"><h2>Receipt graveyard</h2><p>Deleted receipts stay here until you restore or permanently delete them.</p><div class="table-wrap"><table><thead><tr><th>Date</th><th>Cardholder</th><th>Total</th><th>Purchased At</th><th>Locations</th><th>Description</th><th>PDF</th><th>Status</th><th>Actions</th></tr></thead><tbody>%s</tbody></table></div></section></main>`, view.DiskUsage, defaultWarning(settings), message("alert", uploadLinkError), esc(uploadURL(appBaseURL, uploadToken)), esc(uploadURL(appBaseURL, uploadToken)), esc(appBaseURL), esc(uploadToken), cardholders, stores, categories.String(), uploads, graveyard))
+	return b.String()
 }
 
 func renderReceiptRows(view AdminView, deleted bool) string {
@@ -1255,11 +1273,11 @@ func renderUpload(token string, view UploadOptions, errMsg, success string) stri
 		}
 		stores = b.String()
 	}
-	return layout("Upload Receipt", fmt.Sprintf(`<main class="upload-shell"><section class="upload-panel"><h1>Upload Receipt</h1>%s%s<form method="post" action="/upload/%s" enctype="multipart/form-data" class="stack" data-loading-form><label>Cardholder<select name="cardholder_id" required><option value="">Select a name</option>%s</select></label><label>Total <input name="total" type="number" inputmode="decimal" min="0" max="999999999.99" step="0.01" placeholder="42.50" required></label><label>Place of Purchase <input name="purchase_location" maxlength="200" placeholder="Vendor or location" required></label><label>Description <input name="description" maxlength="500" placeholder="Business purpose or expense label"></label><fieldset><legend>Locations</legend><div class="check-list">%s</div></fieldset><label>Notes <textarea name="notes" rows="4" maxlength="2000"></textarea></label><label>Receipt Files<input name="files" type="file" multiple accept="image/*,application/pdf,.pdf" required data-append-files data-file-list="receipt-file-list"></label><div class="file-selection" aria-live="polite"><div class="file-selection-header"><span id="receipt-file-count">No files selected</span><button class="secondary" type="button" data-clear-files>Clear</button></div><ul id="receipt-file-list" class="selected-files"></ul></div><button type="submit" data-loading-text="Uploading...">Upload</button><div class="loading-status" role="status" aria-live="polite"><span class="spinner" aria-hidden="true"></span><span>Uploading receipt.</span></div></form></section></main>`, message("success", success), message("alert", errMsg), esc(token), cardholders.String(), stores))
+	return layout("Upload Receipt", fmt.Sprintf(`<main class="upload-shell"><section class="upload-panel"><div class="upload-brand"><span class="brand-script">Receipt Portal</span><span class="brand-subtitle">Upload &amp; Manage</span></div><div class="upload-heading"><p class="eyebrow">Expense submission</p><h1>Upload a receipt</h1><p>Add the details below and attach your receipt files.</p></div>%s%s<form method="post" action="/upload/%s" enctype="multipart/form-data" class="stack upload-form" data-loading-form><label>Cardholder<select name="cardholder_id" required><option value="">Select a name</option>%s</select></label><label>Total <input name="total" type="number" inputmode="decimal" min="0" max="999999999.99" step="0.01" placeholder="42.50" required></label><label>Place of Purchase <input name="purchase_location" maxlength="200" placeholder="Vendor or location" required></label><label>Description <input name="description" maxlength="500" placeholder="Business purpose or expense label"></label><fieldset><legend>Locations</legend><div class="check-list">%s</div></fieldset><label class="upload-notes">Notes <textarea name="notes" rows="3" maxlength="2000"></textarea></label><label class="upload-files">Receipt Files<input name="files" type="file" multiple accept="image/*,application/pdf,.pdf" required data-append-files data-file-list="receipt-file-list"></label><div class="file-selection" aria-live="polite"><div class="file-selection-header"><span id="receipt-file-count">No files selected</span><button class="secondary" type="button" data-clear-files>Clear</button></div><ul id="receipt-file-list" class="selected-files"></ul></div><button type="submit" data-loading-text="Uploading...">Upload</button><div class="loading-status" role="status" aria-live="polite"><span class="spinner" aria-hidden="true"></span><span>Uploading receipt.</span></div></form></section></main>`, message("success", success), message("alert", errMsg), esc(token), cardholders.String(), stores))
 }
 
 func layout(title, body string) string {
-	return fmt.Sprintf(`<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>%s</title><link rel="icon" type="image/png" href="/static/logo.png"><link rel="stylesheet" href="/static/styles.css"></head><body>%s<footer class="site-footer"><a href="https://phillip-england.com">Built with ❤️ by Phillip England</a></footer><script>%s</script></body></html>`, esc(title), body, clientJS)
+	return fmt.Sprintf(`<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>%s</title><link rel="stylesheet" href="/static/styles.css"></head><body>%s<script>%s</script></body></html>`, esc(title), body, clientJS)
 }
 
 const clientJS = `
@@ -1267,7 +1285,7 @@ const jobPanel=document.querySelector("[data-jobs]");
 if(jobPanel){const refresh=async()=>{try{const response=await fetch("/admin/jobs");if(!response.ok||response.redirected)throw new Error();jobPanel.innerHTML=await response.text();}catch(error){jobPanel.textContent="Unable to load jobs. Refresh to try again.";}};refresh();setInterval(refresh,5000);}
 
 document.querySelectorAll("[data-loading-form]").forEach((form)=>{form.addEventListener("submit",()=>{form.classList.add("is-loading");form.setAttribute("aria-busy","true");form.querySelectorAll("button[type='submit']").forEach((button)=>{button.dataset.originalText=button.textContent;button.textContent=button.dataset.loadingText||"Working...";button.disabled=true;});});});
-document.querySelectorAll("[data-append-files]").forEach((input)=>{const form=input.closest("form");const fileList=document.getElementById(input.dataset.fileList);const fileCount=document.getElementById("receipt-file-count");const clearButton=form?form.querySelector("[data-clear-files]"):null;let selectedFiles=window.DataTransfer?new DataTransfer():null;const renderFiles=()=>{const files=selectedFiles?selectedFiles.files:input.files;if(fileCount){const count=files.length;fileCount.textContent=count===0?"No files selected":count===1?"1 file selected":count+" files selected";}if(!fileList)return;fileList.innerHTML="";Array.from(files).forEach((file)=>{const item=document.createElement("li");item.textContent=file.name+" ("+Math.max(1,Math.round(file.size/1024))+" KB)";fileList.appendChild(item);});};input.addEventListener("change",()=>{delete input.dataset.resized;if(selectedFiles){Array.from(input.files).forEach((file)=>selectedFiles.items.add(file));input.files=selectedFiles.files;}renderFiles();});if(clearButton){clearButton.addEventListener("click",()=>{delete input.dataset.resized;if(window.DataTransfer){selectedFiles=new DataTransfer();input.files=selectedFiles.files;}else{input.value="";}renderFiles();});}renderFiles();});
+document.querySelectorAll("[data-append-files]").forEach((input)=>{const form=input.closest("form");const fileList=document.getElementById(input.dataset.fileList);const fileCount=document.getElementById("receipt-file-count");const fileSelection=fileList?fileList.closest(".file-selection"):null;const clearButton=form?form.querySelector("[data-clear-files]"):null;let selectedFiles=window.DataTransfer?new DataTransfer():null;const renderFiles=()=>{const files=selectedFiles?selectedFiles.files:input.files;if(fileCount){const count=files.length;if(fileSelection)fileSelection.hidden=count===0;fileCount.textContent=count===0?"No files selected":count===1?"1 file selected":count+" files selected";}if(!fileList)return;fileList.innerHTML="";Array.from(files).forEach((file)=>{const item=document.createElement("li");item.textContent=file.name+" ("+Math.max(1,Math.round(file.size/1024))+" KB)";fileList.appendChild(item);});};input.addEventListener("change",()=>{delete input.dataset.resized;if(selectedFiles){Array.from(input.files).forEach((file)=>selectedFiles.items.add(file));input.files=selectedFiles.files;}renderFiles();});if(clearButton){clearButton.addEventListener("click",()=>{delete input.dataset.resized;if(window.DataTransfer){selectedFiles=new DataTransfer();input.files=selectedFiles.files;}else{input.value="";}renderFiles();});}renderFiles();});
 document.querySelectorAll("[data-download-link]").forEach((link)=>{link.addEventListener("click",()=>{if(link.classList.contains("is-loading"))return;link.dataset.originalText=link.textContent;link.textContent=link.dataset.loadingText||"Preparing...";link.classList.add("is-loading");link.setAttribute("aria-busy","true");window.setTimeout(()=>{link.textContent=link.dataset.originalText||"Download";link.classList.remove("is-loading");link.removeAttribute("aria-busy");},8000);});});
 `
 
