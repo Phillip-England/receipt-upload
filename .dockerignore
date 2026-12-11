@@ -1,2 +1,6 @@
 config
 data
+# uppr: never include runtime state in build context
+config/
+data/
+.git/

@@ -7,3 +7,6 @@
 # uppr: never commit local configuration or application data
 /config/
 /data/
+# uppr: local configuration and data
+/config/
+/data/

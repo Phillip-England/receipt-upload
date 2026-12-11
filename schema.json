@@ -1,7 +1,16 @@
 {
-  "port": { "variable": "APP_PORT" },
-  "domains": [],
-  "rate_limit": { "events": 100, "window": "1m", "zone": "dynamic" },
+  "port": {
+    "variable": "APP_PORT"
+  },
+  "domains": [
+    "receiptupload.online",
+    "www.receiptupload.online"
+  ],
+  "rate_limit": {
+    "events": 100,
+    "window": "1m",
+    "zone": "dynamic"
+  },
   "variables": [
     {
       "name": "APP_PORT",
